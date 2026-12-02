@@ -9,6 +9,41 @@ interface UploadItem {
   progress: number; // 0-100
   status: 'pending' | 'uploading' | 'done' | 'error';
   error?: string;
+  note?: string; // e.g. "retrying (2/8)" while a piece is being sent again
+}
+
+// ── Pieces ──────────────────────────────────────────────────────────────────
+// 25 MB keeps each request well under Cloudflare's 100 MB cap and quick enough to beat its timeout.
+const CHUNK_SIZE = 25 * 1024 * 1024;
+const MAX_FAILURES = 8; // in a row, for one piece; backs off 1s, 2s, 4s ... up to 30s between tries
+
+interface PieceResult { status: number; body: { received?: number; done?: boolean; error?: string } }
+
+/** A random id for one upload. Works on plain-http LAN addresses, where crypto.randomUUID doesn't exist. */
+function newUploadId(): string {
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  return Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+}
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+/** Sends one piece. XHR rather than fetch, because only XHR reports upload progress. */
+function sendPiece(url: string, piece: Blob, onProgress: (loaded: number) => void): Promise<PieceResult> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.upload.addEventListener('progress', e => onProgress(e.loaded));
+    xhr.addEventListener('load', () => {
+      let body: PieceResult['body'] = {};
+      try { body = JSON.parse(xhr.responseText); } catch { /* a proxy's HTML error page */ }
+      resolve({ status: xhr.status, body });
+    });
+    xhr.addEventListener('error', () => reject(new Error('Network error')));
+    xhr.addEventListener('abort', () => reject(new Error('Cancelled')));
+    xhr.open('POST', url);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.send(piece);
+  });
 }
 
 // ── Operation items (copy / move) ───────────────────────────────────────────
@@ -62,37 +97,62 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function uploadFile(file: File, folder: string, id: string) {
-    const xhr = new XMLHttpRequest();
-    const formData = new FormData();
-    formData.append('files', file, file.name);
+  // Every file goes up in pieces, so no single request is over Cloudflare's 100 MB limit (or near
+  // its 100-second timeout on a slow connection). Pieces that fail are sent again; the server says
+  // how much it already has, so a dropped connection only costs the piece that was in flight.
+  async function uploadFile(file: File, folder: string, id: string) {
+    const uploadId = newUploadId();
+    const base = `/api/files/upload-chunk?id=${uploadId}&total=${file.size}` +
+      `&name=${encodeURIComponent(file.name)}&folder=${encodeURIComponent(folder)}`;
+    let offset = 0;
+    let failures = 0;
 
     updateItem(id, { status: 'uploading', progress: 0 } as Partial<UploadItem>);
+    const showProgress = (sent: number) => updateItem(id, {
+      progress: file.size === 0 ? 100 : Math.min(100, Math.floor((sent / file.size) * 100)),
+    } as Partial<UploadItem>);
 
-    xhr.upload.addEventListener('progress', (e) => {
-      if (e.lengthComputable) {
-        updateItem(id, { progress: Math.round((e.loaded / e.total) * 100) } as Partial<UploadItem>);
-      }
-    });
+    try {
+      for (;;) {
+        const end = Math.min(offset + CHUNK_SIZE, file.size);
+        let r: PieceResult;
+        try {
+          r = await sendPiece(`${base}&offset=${offset}`, file.slice(offset, end), (loaded) => showProgress(offset + loaded));
+        } catch {
+          r = { status: 0, body: {} };
+        }
 
-    xhr.addEventListener('load', () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        updateItem(id, { status: 'done', progress: 100 } as Partial<UploadItem>);
-      } else {
-        updateItem(id, { status: 'error', error: `HTTP ${xhr.status}` } as Partial<UploadItem>);
+        if (r.status >= 200 && r.status < 300) {
+          if (r.body.done) break;
+          offset = Number(r.body.received ?? end);
+          failures = 0;
+          updateItem(id, { note: undefined } as Partial<UploadItem>);
+          showProgress(offset);
+          continue;
+        }
+        if (r.status === 409 && typeof r.body.received === 'number') {
+          // The server has a different amount than we thought (a piece half-arrived): carry on from there.
+          if (r.body.received <= offset) failures++;
+          offset = r.body.received;
+          if (failures > MAX_FAILURES) throw new Error('Upload keeps stalling');
+          continue;
+        }
+        const retryable = r.status === 0 || r.status === 423 || r.status === 429 || r.status >= 500;
+        if (!retryable || ++failures > MAX_FAILURES) {
+          throw new Error(r.body.error || (r.status === 0 ? 'Network error' : `HTTP ${r.status}`));
+        }
+        updateItem(id, { note: `retrying (${failures}/${MAX_FAILURES})` } as Partial<UploadItem>);
+        await sleep(Math.min(30_000, 1000 * 2 ** (failures - 1)));
       }
+      updateItem(id, { status: 'done', progress: 100, note: undefined } as Partial<UploadItem>);
+    } catch (e) {
+      updateItem(id, { status: 'error', note: undefined, error: e instanceof Error ? e.message : 'Upload failed' } as Partial<UploadItem>);
+      // Don't leave the pieces sitting on the server.
+      fetch(`/api/files/upload-chunk?id=${uploadId}`, { method: 'DELETE' }).catch(() => {});
+    } finally {
       activeRef.current--;
       processQueue();
-    });
-
-    xhr.addEventListener('error', () => {
-      updateItem(id, { status: 'error', error: 'Network error' } as Partial<UploadItem>);
-      activeRef.current--;
-      processQueue();
-    });
-
-    xhr.open('POST', `/api/files/upload?folder=${encodeURIComponent(folder)}`);
-    xhr.send(formData);
+    }
   }
 
   const addFiles = useCallback((files: File[], folder: string) => {
@@ -242,7 +302,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                       </div>
                       <div className="upload-status">
                         {item.status === 'pending' && 'Queued'}
-                        {item.status === 'uploading' && `${item.progress}%`}
+                        {item.status === 'uploading' && `${item.progress}%${item.note ? ` · ${item.note}` : ''}`}
                         {item.status === 'done' && '✓ Done'}
                         {item.status === 'error' && `✗ ${item.error}`}
                       </div>

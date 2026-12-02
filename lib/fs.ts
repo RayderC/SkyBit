@@ -11,6 +11,13 @@ const isInside = (base: string, p: string) => p === base || p.startsWith(base + 
 export const TRASH_NAME = '.skybit-trash';
 export const TRASH_DIR = path.join(BASE_DIR, TRASH_NAME);
 
+/** Big uploads arrive in pieces and are put together here, out of sight, until the last piece lands. */
+export const UPLOADS_NAME = '.skybit-uploads';
+export const UPLOADS_DIR = path.join(BASE_DIR, UPLOADS_NAME);
+
+/** Folders of SkyBit's own at the top of the files folder, never listed or downloaded. */
+export const HIDDEN_ROOT_NAMES = new Set([TRASH_NAME, UPLOADS_NAME]);
+
 export function resolveSafePath(userPath: string): string {
   if (userPath != null && typeof userPath !== 'string') throw new Error('Invalid path');
   if ((userPath || '').includes('\0')) throw new Error('Invalid path');
@@ -20,6 +27,7 @@ export function resolveSafePath(userPath: string): string {
     throw new Error('Path traversal attempt blocked');
   }
   if (isInside(TRASH_DIR, resolved)) throw new Error('That is in the trash');
+  if (isInside(UPLOADS_DIR, resolved)) throw new Error('Path traversal attempt blocked');
   // A symlink inside the folder can still point outside it, so also check where the path really
   // leads. For a path that doesn't exist yet, check its nearest existing parent.
   if (fs.existsSync(BASE_DIR)) {

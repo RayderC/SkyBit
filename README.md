@@ -14,6 +14,7 @@ A self-hosted, web-based personal file explorer with a cyberpunk aesthetic. Uplo
 ### File Management
 - **Full file browser** — navigate folders, view file sizes and modified dates
 - **Upload** — drag-and-drop onto any folder, or use the upload button; large files stream directly to disk
+- **Any file size, even behind Cloudflare** — files go up in 25 MB pieces, so Cloudflare's 100 MB request limit never applies. A piece that fails is sent again, and a dropped connection resumes where it left off instead of starting over. Unfinished uploads are cleared away after a day
 - **Background uploads** — uploads keep running while you navigate; a floating queue panel shows live progress
 - **Download** — individual files or entire folders as a ZIP archive
 - **Rename, move, copy** — inline rename and a folder-tree picker modal for move/copy
