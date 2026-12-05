@@ -52,12 +52,19 @@ export default function PreviewPage({ params }: Props) {
   }
 
   async function handleDelete() {
-    await fetch('/api/files/delete', {
+    const res = await fetch('/api/files/delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: filePath }),
     });
-    router.push(folder ? `/${folder}` : '/');
+    if (!res.ok && res.status !== 404) {
+      const data = await res.json().catch(() => null);
+      setShowDelete(false);
+      alert(data?.error || 'Delete failed.');
+      return;
+    }
+    // Encode each part, so a folder with # or ? in its name still works.
+    router.push(folder ? `/${folder.split('/').map(s => encodeURIComponent(s)).join('/')}` : '/');
   }
 
   const downloadUrl = `/api/files/download?path=${encodeURIComponent(filePath)}`;

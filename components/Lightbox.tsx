@@ -51,11 +51,17 @@ export default function Lightbox({ images, initialIndex, folder, onClose, onDele
 
   async function handleDelete() {
     const path = current.path;
-    await fetch('/api/files/delete', {
+    const res = await fetch('/api/files/delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path }),
     });
+    if (!res.ok && res.status !== 404) {
+      const data = await res.json().catch(() => ({}));
+      setShowDelete(false);
+      alert(`Couldn't delete ${current.name}: ${data.error || `error ${res.status}`}`);
+      return;
+    }
     onDeleted(path);
     if (images.length <= 1) { onClose(); return; }
     setIndex(i => Math.min(i, images.length - 2));

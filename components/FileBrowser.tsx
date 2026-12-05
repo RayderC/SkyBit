@@ -8,7 +8,7 @@ import Lightbox from './Lightbox';
 import SelectionBar from './SelectionBar';
 import DeleteModal from './DeleteModal';
 import FolderTreePicker from './FolderTreePicker';
-import { useUpload } from './UploadManager';
+import { useUpload, useFilesChanged, parentOf } from './UploadManager';
 
 interface FileEntry {
   name: string;
@@ -26,7 +26,7 @@ interface Props {
 
 export default function FileBrowser({ folder }: Props) {
   const router = useRouter();
-  const { addFiles, addOperation } = useUpload();
+  const { addFiles, addOperation, notifyChanged } = useUpload();
 
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [role, setRole] = useState('user');
@@ -69,38 +69,73 @@ export default function FileBrowser({ folder }: Props) {
       }, [])
     : [];
 
-  function loadFiles() {
-    setLoading(true);
-    Promise.all([
-      fetch(`/api/files/list?folder=${encodeURIComponent(folder)}`).then(r => {
+  // Only the newest request's answer is used, so a slow reply for a folder you've left can't overwrite this one.
+  const loadSeq = useRef(0);
+  const folderRef = useRef(folder);
+  folderRef.current = folder;
+
+  /** `quiet`: refresh in place, without the loading screen and without changing list/gallery. */
+  function loadFiles({ quiet = false } = {}) {
+    const n = ++loadSeq.current;
+    const forFolder = folder;
+    if (!quiet) setLoading(true);
+    fetch(`/api/files/list?folder=${encodeURIComponent(forFolder)}`, { cache: 'no-store' })
+      .then(async r => {
         if (r.status === 401) throw new Error('Not authenticated');
-        if (!r.ok) throw new Error(`Failed to load folder (${r.status})`);
+        if (!r.ok) {
+          const j = await r.json().catch(() => null);
+          throw new Error(j?.error || `Failed to load folder (${r.status})`);
+        }
         return r.json();
-      }),
-    ]).then(([data]) => {
-      const entries: FileEntry[] = data.files.map((f: Omit<FileEntry, 'path'>) => ({
-        ...f,
-        path: folder ? `${folder}/${f.name}` : f.name,
-      }));
-      setFiles(entries);
-      setRole(data.role);
-      setIsImageFolder(data.isImageFolder);
-      setViewMode(data.isImageFolder ? 'gallery' : 'list');
-      setLoading(false);
-    }).catch((e: Error) => {
-      if (e.message === 'Not authenticated') {
-        router.push('/login');
-      } else {
-        setError(e.message);
+      })
+      .then(data => {
+        if (n !== loadSeq.current) return;
+        const entries: FileEntry[] = data.files.map((f: Omit<FileEntry, 'path'>) => ({
+          ...f,
+          path: forFolder ? `${forFolder}/${f.name}` : f.name,
+        }));
+        setFiles(entries);
+        setRole(data.role);
+        setIsImageFolder(data.isImageFolder);
+        if (!quiet) setViewMode(data.isImageFolder ? 'gallery' : 'list');
+        setError('');
         setLoading(false);
-      }
-    });
+      })
+      .catch((e: Error) => {
+        if (n !== loadSeq.current) return;
+        if (e.message === 'Not authenticated') router.push('/login');
+        else { setError(e.message); setLoading(false); }
+      });
   }
+
+  // Always the latest loadFiles, so a delayed reload uses the folder on screen now, not the one when it was scheduled.
+  const loadRef = useRef(loadFiles);
+  loadRef.current = loadFiles;
+
+  // Lots of uploads finish close together; reload once for the bunch rather than once per file.
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function scheduleReload() {
+    if (reloadTimer.current) clearTimeout(reloadTimer.current);
+    reloadTimer.current = setTimeout(() => { reloadTimer.current = null; loadRef.current({ quiet: true }); }, 400);
+  }
+  useEffect(() => () => { if (reloadTimer.current) clearTimeout(reloadTimer.current); }, []);
+
+  // An upload, move, copy or delete finished somewhere: reload if it touched the folder on screen.
+  useFilesChanged(folders => { if (folders.includes(folderRef.current)) scheduleReload(); });
+
+  // Back to this tab (maybe after uploading from another device): pick up anything that changed.
+  useEffect(() => {
+    function onVisible() { if (document.visibilityState === 'visible') scheduleReload(); }
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     setSearch('');
     setSelectionMode(false);
     setSelected(new Set());
+    setError('');
     loadFiles();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folder]);
@@ -144,52 +179,53 @@ export default function FileBrowser({ folder }: Props) {
 
   // Bulk delete
   async function handleBulkDelete() {
-    await fetch('/api/files/bulk-delete', {
+    const paths = [...selected];
+    const res = await fetch('/api/files/bulk-delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths: [...selected] }),
+      body: JSON.stringify({ paths }),
     });
+    const data = await res.json().catch(() => ({}));
     setShowBulkDelete(false);
     exitSelection();
-    loadFiles();
+    loadFiles({ quiet: true });
+    notifyChanged(paths.map(parentOf).filter(f => f !== folder));
+    if (!res.ok) setError(data.error || `Delete failed (${res.status})`);
+    else if (Array.isArray(data.errors) && data.errors.length) {
+      setError(`Couldn't delete ${data.errors.length} of ${paths.length}: ${data.errors.slice(0, 3).map((e: unknown) => typeof e === 'string' ? e : JSON.stringify(e)).join('; ')}`);
+    }
   }
 
-  // Move — fires the job in the background; progress shown in the upload queue panel
-  async function handleMove(dest: string) {
-    const paths = moveTarget ? [moveTarget] : [...selected];
-    const label = paths.length === 1
-      ? (paths[0].split('/').pop() || paths[0])
-      : `${paths.length} items`;
-    const res = await fetch('/api/files/move-job', {
+  /** Starts a move or copy job. Its progress shows in the upload panel; folders on screen reload when it ends. */
+  async function startJob(kind: 'move' | 'copy', paths: string[], dest: string) {
+    const label = paths.length === 1 ? (paths[0].split('/').pop() || paths[0]) : `${paths.length} items`;
+    const res = await fetch(`/api/files/${kind}-job`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paths, dest, label }),
     });
-    const { jobId } = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.jobId) {
+      setError(data.error || `Couldn't start the ${kind} (${res.status})`);
+      return;
+    }
+    addOperation(data.jobId, label, kind, [...new Set([...paths.map(parentOf), dest])]);
+  }
+
+  async function handleMove(dest: string) {
+    const paths = moveTarget ? [moveTarget] : [...selected];
     setMoveTarget(null);
     setBulkMove(false);
     exitSelection();
-    // Refresh the listing once the move finishes
-    addOperation(jobId, label, 'move', loadFiles);
+    await startJob('move', paths, dest);
   }
 
-  // Copy — fires the job in the background; progress shown in the upload queue panel
   async function handleCopy(dest: string) {
     const paths = copyTarget ? [copyTarget] : [...selected];
-    const label = paths.length === 1
-      ? (paths[0].split('/').pop() || paths[0])
-      : `${paths.length} items`;
-    const res = await fetch('/api/files/copy-job', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths, dest, label }),
-    });
-    const { jobId } = await res.json();
     setCopyTarget(null);
     setBulkCopy(false);
     exitSelection();
-    // Refresh the listing once the copy finishes
-    addOperation(jobId, label, 'copy', loadFiles);
+    await startJob('copy', paths, dest);
   }
 
   // Share
@@ -214,14 +250,20 @@ export default function FileBrowser({ folder }: Props) {
 
   async function handleNewFolder(e: React.FormEvent) {
     e.preventDefault();
-    await fetch('/api/files/new-folder', {
+    const res = await fetch('/api/files/new-folder', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ folder, name: newFolderName }),
     });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setError(data.error || `Couldn't create the folder (${res.status})`);
+      return;
+    }
+    setError('');
     setNewFolderMode(false);
     setNewFolderName('');
-    loadFiles();
+    loadFiles({ quiet: true });
   }
 
   // New file
@@ -235,11 +277,16 @@ export default function FileBrowser({ folder }: Props) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ folder, name: newFileName }),
     });
-    if (res.ok) {
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setError(data.error || `Couldn't create the file (${res.status})`);
+      return;
+    }
+    {
       const data = await res.json();
+      setError('');
       setNewFileMode(false);
       setNewFileName('');
-      loadFiles();
       const previewPath = (folder ? `${folder}/${data.name}` : data.name).split('/').map((s: string) => encodeURIComponent(s)).join('/');
       router.push(`/preview/${previewPath}`);
     }
@@ -389,7 +436,7 @@ export default function FileBrowser({ folder }: Props) {
         ))}
       </div>
 
-      {error && <div className="flash flash-error">{error}</div>}
+      {error && <div className="flash flash-error" onClick={() => setError('')} title="Tap to dismiss">{error}</div>}
 
       {/* Empty state */}
       {filtered.length === 0 && !loading && (
@@ -413,7 +460,7 @@ export default function FileBrowser({ folder }: Props) {
               selectionMode={selectionMode}
               selected={selected.has(file.path)}
               onToggleSelect={toggleSelect}
-              onDeleted={(path) => { setFiles(prev => prev.filter(f => f.path !== path)); }}
+              onChanged={() => loadFiles({ quiet: true })}
               onOpenMoveModal={(path) => setMoveTarget(path)}
               onOpenCopyModal={(path) => setCopyTarget(path)}
               onOpenShareModal={(path) => { setShareTarget(path); setShareLink(''); }}
@@ -461,6 +508,7 @@ export default function FileBrowser({ folder }: Props) {
           onClose={() => setLightboxIndex(null)}
           onDeleted={(path) => {
             setFiles(prev => prev.filter(f => f.path !== path));
+            scheduleReload();
             const remaining = imageFiles.filter(f => f.path !== path);
             if (remaining.length === 0) setLightboxIndex(null);
           }}

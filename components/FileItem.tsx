@@ -20,7 +20,8 @@ interface Props {
   selectionMode: boolean;
   selected: boolean;
   onToggleSelect: (path: string) => void;
-  onDeleted: (path: string) => void;
+  /** Something about this item changed on the server (renamed, deleted): reload the folder. */
+  onChanged: () => void;
   onOpenMoveModal: (path: string) => void;
   onOpenCopyModal: (path: string) => void;
   onOpenShareModal: (path: string) => void;
@@ -56,7 +57,7 @@ function FileIconSvg({ type }: { type: string }) {
 }
 
 export default function FileItem({
-  file, folder, role, selectionMode, selected, onToggleSelect, onDeleted,
+  file, folder, role, selectionMode, selected, onToggleSelect, onChanged,
   onOpenMoveModal, onOpenCopyModal, onOpenShareModal, onOpenImage,
 }: Props) {
   const router = useRouter();
@@ -64,6 +65,7 @@ export default function FileItem({
   const [renameMode, setRenameMode] = useState(false);
   const [newName, setNewName] = useState(file.name);
   const [showDelete, setShowDelete] = useState(false);
+  const [renameError, setRenameError] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -93,17 +95,29 @@ export default function FileItem({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: file.path, newName }),
     });
-    if (res.ok) router.refresh();
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setRenameError(data.error || `Rename failed (${res.status})`);
+      return;
+    }
+    setRenameError('');
     setRenameMode(false);
+    onChanged();
   }
 
   async function handleDelete() {
-    await fetch('/api/files/delete', {
+    const res = await fetch('/api/files/delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: file.path }),
     });
-    onDeleted(file.path);
+    setShowDelete(false);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(`Couldn't delete ${file.name}: ${data.error || `error ${res.status}`}`);
+    }
+    // Reload either way: if it was already gone, the list should stop showing it.
+    onChanged();
   }
 
   const iconClass = `file-icon ${file.isDir ? 'folder' : file.type}`;
@@ -138,7 +152,8 @@ export default function FileItem({
               style={{ flex: 1, height: 32, padding: '4px 10px', fontSize: '0.875rem' }}
             />
             <button type="submit" className="btn btn-primary btn-sm">Save</button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setRenameMode(false); setNewName(file.name); }}>✕</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setRenameMode(false); setNewName(file.name); setRenameError(''); }}>✕</button>
+            {renameError && <span className="ops-bad" style={{ alignSelf: 'center', fontSize: '0.8rem' }}>{renameError}</span>}
           </form>
         ) : (
           <span className="file-name">

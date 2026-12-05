@@ -1,5 +1,5 @@
 'use client';
-import { createContext, useContext, useState, useCallback, useRef } from 'react';
+import { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react';
 
 // ── Upload items ────────────────────────────────────────────────────────────
 interface UploadItem {
@@ -60,19 +60,38 @@ interface OperationItem {
 type QueueItem = UploadItem | OperationItem;
 
 // ── Context ─────────────────────────────────────────────────────────────────
+type ChangeListener = (folders: string[]) => void;
+
 interface UploadContextValue {
   addFiles: (files: File[], folder: string) => void;
-  addOperation: (jobId: string, name: string, type: 'copy' | 'move', onDone?: () => void) => void;
+  /** `folders`: every folder the job touches, so whichever one is on screen reloads when it ends. */
+  addOperation: (jobId: string, name: string, type: 'copy' | 'move', folders: string[]) => void;
+  /** Tell any open folder view that these folders' contents changed. */
+  notifyChanged: (folders: string[]) => void;
+  subscribe: (fn: ChangeListener) => () => void;
 }
 
 const UploadContext = createContext<UploadContextValue>({
   addFiles: () => {},
   addOperation: () => {},
+  notifyChanged: () => {},
+  subscribe: () => () => {},
 });
 
 export function useUpload() {
   return useContext(UploadContext);
 }
+
+/** Calls `fn` with the changed folders whenever an upload, move, copy or delete finishes anywhere in the app. */
+export function useFilesChanged(fn: ChangeListener) {
+  const { subscribe } = useContext(UploadContext);
+  const ref = useRef(fn);
+  useEffect(() => { ref.current = fn; });
+  useEffect(() => subscribe(folders => ref.current(folders)), [subscribe]);
+}
+
+/** The folder a path lives in ("" for the top level). */
+export const parentOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 
 // ── Provider ─────────────────────────────────────────────────────────────────
 export function UploadProvider({ children }: { children: React.ReactNode }) {
@@ -81,6 +100,15 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   const queueRef = useRef<{ file: File; folder: string; id: string }[]>([]);
   const activeRef = useRef(0);
   const MAX_CONCURRENT = 3;
+  const listenersRef = useRef(new Set<ChangeListener>());
+
+  const notifyChanged = useCallback((folders: string[]) => {
+    for (const fn of listenersRef.current) fn(folders);
+  }, []);
+  const subscribe = useCallback((fn: ChangeListener) => {
+    listenersRef.current.add(fn);
+    return () => { listenersRef.current.delete(fn); };
+  }, []);
 
   // ── Helpers ─────────────────────────────────────────────────────────────
   function updateItem(id: string, patch: Partial<QueueItem>) {
@@ -145,6 +173,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         await sleep(Math.min(30_000, 1000 * 2 ** (failures - 1)));
       }
       updateItem(id, { status: 'done', progress: 100, note: undefined } as Partial<UploadItem>);
+      notifyChanged([folder]);
     } catch (e) {
       updateItem(id, { status: 'error', note: undefined, error: e instanceof Error ? e.message : 'Upload failed' } as Partial<UploadItem>);
       // Don't leave the pieces sitting on the server.
@@ -179,7 +208,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     jobId: string,
     name: string,
     type: 'copy' | 'move',
-    onDone?: () => void,
+    folders: string[],
   ) => {
     const id = `op-${jobId}`;
     const opItem: OperationItem = {
@@ -201,23 +230,25 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         if (!res.ok) {
           clearInterval(interval);
           updateItem(id, { status: 'error', error: `Server error ${res.status}` } as Partial<OperationItem>);
+          notifyChanged(folders);
           return;
         }
         const job = await res.json();
         if (job.status === 'done') {
           clearInterval(interval);
           updateItem(id, { status: 'done' } as Partial<OperationItem>);
-          onDone?.();
+          notifyChanged(folders);
         } else if (job.status === 'error') {
           clearInterval(interval);
           updateItem(id, { status: 'error', error: job.error || 'Unknown error' } as Partial<OperationItem>);
+          notifyChanged(folders); // a move that failed halfway still moved some things
         }
       } catch {
         clearInterval(interval);
         updateItem(id, { status: 'error', error: 'Network error' } as Partial<OperationItem>);
       }
     }, 600);
-  }, []);
+  }, [notifyChanged]);
 
   // ── Derived state ─────────────────────────────────────────────────────────
   const activeItems = items.filter(u =>
@@ -256,7 +287,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <UploadContext.Provider value={{ addFiles, addOperation }}>
+    <UploadContext.Provider value={{ addFiles, addOperation, notifyChanged, subscribe }}>
       {children}
       {items.length > 0 && (
         <div className="upload-manager" style={{ bottom: activeItems.length > 0 ? 24 : 80 }}>

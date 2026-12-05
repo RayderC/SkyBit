@@ -7,6 +7,8 @@ import fs from 'fs';
 import path from 'path';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Folder contents change all the time; never let a browser or Cloudflare hand back an old copy.
+  res.setHeader('Cache-Control', 'no-store');
   const session = await getSession(req, res);
   if (!session.userId) return res.status(401).json({ error: 'Unauthorized' });
 
