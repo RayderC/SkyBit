@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import DeleteModal from '@/components/DeleteModal';
 import { BackupsCard, SsoSetup, UpdateNotice } from '@/components/OpsCards';
 
-interface User { id: number; username: string; role: string; created_at: string; }
+interface User { id: number; username: string; role: string; created_at: string; amethyst?: boolean; noPassword?: boolean; }
 
 export default function AdminPage() {
   const router = useRouter();
@@ -141,6 +141,8 @@ export default function AdminPage() {
                   {u.id === me?.id && (
                     <span style={{ marginLeft: 8, fontSize: '0.72rem', color: 'var(--primary-light)', background: 'var(--primary-glow)', padding: '1px 6px', borderRadius: 4, border: '1px solid rgba(168,85,247,0.3)' }}>you</span>
                   )}
+                  {u.amethyst && <span title="Linked to an Amethyst account: signing in through Amethyst opens this account" style={{ marginLeft: 8, fontSize: '0.72rem', color: 'var(--accent-cyan)', background: 'var(--surface-2)', padding: '1px 6px', borderRadius: 4, border: '1px solid var(--border-bright)' }}>Amethyst</span>}
+                  {u.noPassword && <span title="Made by Amethyst with no password: they can only sign in through Amethyst until an admin sets one here" style={{ marginLeft: 8, fontSize: '0.72rem', color: 'var(--text-muted)', background: 'var(--surface-2)', padding: '1px 6px', borderRadius: 4, border: '1px solid var(--border-bright)' }}>No password</span>}
                 </td>
                 <td>
                   <span style={{

@@ -146,8 +146,9 @@ export function getUserById(id: number): User | undefined {
   return read().users.find(u => u.id === id);
 }
 
-export function listUsers(): Omit<User, 'password'>[] {
-  return read().users.map(({ password: _p, ...u }) => u);
+/** Everyone, without password hashes. `amethyst`: linked to an Amethyst account. `noPassword`: made by Amethyst, no password set yet. */
+export function listUsers(): (Omit<User, 'password' | 'amethyst'> & { amethyst: boolean; noPassword: boolean })[] {
+  return read().users.map(({ password, amethyst, ...u }) => ({ ...u, amethyst: !!amethyst, noPassword: password.startsWith('!sso-') }));
 }
 
 export function countUsers(): number {
