@@ -1,5 +1,5 @@
 'use client';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import DeleteModal from './DeleteModal';
 
@@ -67,6 +67,34 @@ export default function FileItem({
   const [showDelete, setShowDelete] = useState(false);
   const [renameError, setRenameError] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const dropRef = useRef<HTMLDivElement>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
+
+  // Place the menu on screen: below the button when it fits, above it when it doesn't (a phone's bottom tab bar
+  // and the bottom of the screen used to hide it), and never off the left or right edge.
+  useLayoutEffect(() => {
+    if (!menuOpen) { setMenuPos(null); return; }
+    const btn = btnRef.current?.getBoundingClientRect();
+    const drop = dropRef.current;
+    if (!btn || !drop) return;
+    const h = drop.offsetHeight, w = drop.offsetWidth, gap = 4, margin = 8;
+    const tabBar = document.querySelector('.tabbar') as HTMLElement | null;
+    const bottomLimit = window.innerHeight - (tabBar && getComputedStyle(tabBar).display !== 'none' ? tabBar.offsetHeight : 0) - margin;
+    let top = btn.bottom + gap;
+    if (top + h > bottomLimit) top = Math.max(margin, Math.min(btn.top - gap - h, bottomLimit - h));
+    const left = Math.min(Math.max(margin, btn.right - w), window.innerWidth - w - margin);
+    setMenuPos({ top, left });
+  }, [menuOpen]);
+
+  // A fixed menu would drift away from its row, so close it when the page scrolls or resizes.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = () => setMenuOpen(false);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => { window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close); };
+  }, [menuOpen]);
 
   useEffect(() => {
     function close(e: MouseEvent) {
@@ -171,6 +199,7 @@ export default function FileItem({
         {!selectionMode && (
           <div ref={menuRef} style={{ position: 'relative', flexShrink: 0 }}>
             <button
+              ref={btnRef}
               className="file-menu-btn"
               onClick={e => { e.stopPropagation(); setMenuOpen(!menuOpen); }}
               aria-label="More options"
@@ -178,7 +207,12 @@ export default function FileItem({
               ⋮
             </button>
             {menuOpen && (
-              <div className="file-dropdown" onClick={e => e.stopPropagation()}>
+              <div
+                ref={dropRef}
+                className="file-dropdown"
+                onClick={e => e.stopPropagation()}
+                style={menuPos ? { position: 'fixed', top: menuPos.top, left: menuPos.left, right: 'auto' } : { visibility: 'hidden' }}
+              >
                 {canWrite && (
                   <>
                     <button onClick={() => { setMenuOpen(false); setRenameMode(true); }}>✏️ Rename</button>
