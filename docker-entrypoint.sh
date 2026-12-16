@@ -13,7 +13,11 @@ if [ -z "${SECRET_KEY:-}" ]; then
   export SECRET_KEY
 fi
 
-# Fix permissions on mounted volumes, then drop to nextjs user
-# Only touches what isn't already owned, so a large library doesn't slow every restart.
-find /app/config /data ! -user nextjs -exec chown nextjs:nodejs {} + 2>/dev/null || true
+# Fix permissions on mounted volumes, then drop to nextjs user.
+# The config folder is small: fix it before starting. /data can be a whole multi-terabyte library, so
+# walking it happens in the background at low priority and the app answers straight away instead of
+# minutes later. It only touches what isn't already owned.
+find /app/config ! -user nextjs -exec chown nextjs:nodejs {} + 2>/dev/null || true
+chown nextjs:nodejs /data 2>/dev/null || true
+(nice -n 19 find /data -mindepth 1 ! -user nextjs -exec chown nextjs:nodejs {} + 2>/dev/null || true) &
 exec su-exec nextjs node /app/server.js
