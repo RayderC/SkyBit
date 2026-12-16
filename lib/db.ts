@@ -13,6 +13,10 @@ export interface User {
   role: 'admin' | 'mod' | 'user';
   tokenVersion?: number;
   created_at: string;
+  /** The Amethyst user this account belongs to ("<Amethyst id>:<user id>"), once they've signed in through it. */
+  amethyst?: string;
+  /** When the role last changed (ms), so Amethyst's role only wins when it was set later. */
+  roleAt?: number;
 }
 
 export interface TempShare {
@@ -176,7 +180,10 @@ export function updateUser(
     data.users[idx].password = updates.password;
     data.users[idx].tokenVersion = (data.users[idx].tokenVersion ?? 0) + 1;
   }
-  if (updates.role) data.users[idx].role = updates.role;
+  if (updates.role && updates.role !== data.users[idx].role) {
+    data.users[idx].role = updates.role;
+    data.users[idx].roleAt = Date.now();
+  }
   write(data);
 }
 

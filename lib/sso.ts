@@ -1,10 +1,10 @@
 // "Sign in with Amethyst": settings, and the two halves of the sign-in (off to Amethyst, back with a pass).
 import crypto from "crypto";
 import type { NextApiRequest, NextApiResponse } from "next";
-import { getConfig, getUserByUsername, setConfig } from "./db";
+import { getConfig, getUserByUsername, readData, setConfig, updateData, type User } from "./db";
 import { getSession } from "./session";
 import { recordSignIn } from "./signIns";
-import { amethystOrigin, isGoodSecret, originFrom, verifyPass } from "./ssoCore";
+import { accountForPass, amethystOrigin, isGoodSecret, noPassword, originFrom, verifyPass, type SsoAccount, type SsoAccounts, type SsoPass } from "./ssoCore";
 
 export const SSO_APP = "skybit";
 const COOKIE = "skybit_sso_state";
@@ -25,6 +25,35 @@ export function saveSsoConfig(v: { url: string; secret: string } | null) {
 const originOf = (req: NextApiRequest) => originFrom(n => req.headers[n]);
 const cookie = (value: string, origin: string, maxAge: number) =>
   `${COOKIE}=${value}; Path=/api/sso; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${origin.startsWith("https:") ? "; Secure" : ""}`;
+
+const asAccount = (u: User): SsoAccount => ({ id: u.id, username: u.username, role: u.role, ext: u.amethyst ?? null, roleAt: u.roleAt ?? 0 });
+
+/** SkyBit's accounts, for the Amethyst sign-in (see accountForPass). */
+const accounts: SsoAccounts = {
+  app: "SkyBit",
+  roles: ["user", "mod", "admin"],
+  byExt: ext => { const u = readData().users.find(x => x.amethyst === ext); return u && asAccount(u); },
+  byName: name => { const u = getUserByUsername(name); return u && asAccount(u); },
+  create: (name, role, roleAt) => updateData(d => {
+    const username = name.trim();
+    if (username.length < 2 || username.length > 50) throw new Error(`"${username}" won't work as a SkyBit username (2–50 characters).`);
+    if (d.users.some(u => u.username.toLowerCase() === username.toLowerCase())) throw new Error(`There's already a SkyBit account named "${username}".`);
+    const u: User = { id: d.nextUserId++, username, password: noPassword(), role: role as User["role"], roleAt, created_at: new Date().toISOString() };
+    d.users.push(u);
+    return asAccount(u);
+  }),
+  link: (id, ext) => updateData(d => {
+    for (const u of d.users) {
+      if (u.id === id) { if (ext) u.amethyst = ext; else delete u.amethyst; }
+      else if (ext && u.amethyst === ext) delete u.amethyst;
+    }
+  }),
+  setRole: (id, role, roleAt) => updateData(d => {
+    const u = d.users.find(x => x.id === id);
+    if (u) { u.role = role as User["role"]; u.roleAt = roleAt; }
+  }),
+  otherAdmin: id => readData().users.some(u => u.role === "admin" && u.id !== id),
+};
 
 export function startSso(req: NextApiRequest, res: NextApiResponse) {
   const cfg = ssoConfig();
@@ -48,11 +77,13 @@ export async function finishSso(req: NextApiRequest, res: NextApiResponse) {
   const saved = req.cookies[COOKIE] ?? "";
   const state = typeof req.query.state === "string" ? req.query.state : "";
   if (!saved || saved !== state) return fail("That sign-in didn't start here. Try again.");
-  let sub: string;
-  try { sub = verifyPass(cfg.secret, req.query.token, { aud: origin, nonce: saved, app: SSO_APP }).sub; }
+  let pass: SsoPass;
+  try { pass = verifyPass(cfg.secret, req.query.token, { aud: origin, nonce: saved, app: SSO_APP }); }
   catch (e) { return fail((e as Error).message); }
-  const user = getUserByUsername(sub);
-  if (!user) return fail(`There's no SkyBit account named "${sub}". Ask an admin to make one with that name.`);
+  let user: User | undefined;
+  try { user = getUserByUsername(accountForPass(pass, accounts).username); }
+  catch (e) { return fail((e as Error).message); }
+  if (!user) return fail("That account went away. Try again.");
   const session = await getSession(req, res);
   session.userId = user.id;
   session.username = user.username;
