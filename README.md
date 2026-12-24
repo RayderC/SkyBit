@@ -2,7 +2,7 @@
 
 A self-hosted, web-based personal file explorer with a cyberpunk aesthetic. Upload, browse, organize, and share your files from any browser — or install it as a PWA directly on your phone's home screen.
 
-![Next.js](https://img.shields.io/badge/Next.js-15-black?style=flat-square&logo=next.js)
+![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-blue?style=flat-square&logo=typescript)
 ![Docker](https://img.shields.io/badge/Docker-ready-2496ED?style=flat-square&logo=docker)
 ![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)
@@ -83,12 +83,14 @@ docker run -d \
   -p 7070:7070 \
   -v /path/to/your/files:/data \
   -v /path/to/config:/app/config \
-  -e SECRET_KEY=change-this-to-a-long-random-string \
   rayderc/skybit:latest
 ```
 
-Open `http://localhost:7070` — default login is **admin / admin**.  
-**Change the password immediately** via the Profile page.
+Open `http://localhost:7070` and create the admin account on the setup page.
+
+**Create the admin account before you put it on the internet.** Until one exists, whoever opens the site first becomes the admin.
+
+The Docker image is for 64-bit Intel and AMD machines (`linux/amd64`). On ARM, such as a Raspberry Pi, build it yourself with `docker build -t skybit .` from a copy of this repo; that hasn't been tested.
 
 ### docker-compose
 
@@ -105,7 +107,7 @@ services:
       - /path/to/config:/app/config
 ```
 
-Set `SECRET_KEY` in a `.env` file next to your compose file and reference it with `env_file: [.env]`, or pass it directly via the `environment:` key.
+You don't need to set `SECRET_KEY`: a random one is made on first start and kept in the config folder.
 
 ---
 
@@ -119,7 +121,7 @@ It signs in the account here with the same username as the Amethyst one, so crea
 
 | Variable | Default | Description |
 |---|---|---|
-| `SECRET_KEY` | *(insecure built-in)* | Session encryption key — **must be set in production** (≥ 32 characters) |
+| `SECRET_KEY` | generated | Session encryption key, at least 32 characters. If unset, a random one is made and saved to `/app/config/.session_secret`. If you set your own, make it random and private: anyone who knows it can sign in as anyone |
 | `BASE_DIRECTORY` | `/data` | Root directory served by the file browser |
 | `SITE_NAME` | `SkyBit` | Display name shown in the navigation bar |
 | `PORT` | `7070` | Port the HTTP server listens on |
@@ -171,7 +173,7 @@ Open `http://localhost:7070`. Files are served from the `data/` folder in the pr
 Create a `.env.local` file:
 
 ```
-SECRET_KEY=any-long-string-for-local-dev
+SECRET_KEY=any-string-of-32-or-more-characters-for-local-dev
 BASE_DIRECTORY=./data
 SITE_NAME=SkyBit
 PORT=7070
@@ -183,7 +185,7 @@ PORT=7070
 
 | Concern | Choice |
 |---|---|
-| Framework | Next.js 15 (App Router for pages, Pages Router for API routes) |
+| Framework | Next.js 16 (App Router for pages, Pages Router for API routes) |
 | Language | TypeScript (strict) |
 | Auth | iron-session — encrypted HTTP-only cookies, 30-day sessions |
 | Passwords | bcryptjs — pure JS, no native compilation required |
@@ -196,11 +198,11 @@ PORT=7070
 
 ## Security Notes
 
-- **Set `SECRET_KEY`** before exposing to the internet. The built-in default is not secret.
-- **Change the default admin password** (`admin / admin`) immediately after first login.
+- There's no default login. Create the admin account before you put it on the internet. Until one exists, whoever opens the site first becomes the admin.
+- The session secret is random for each install. An older version of this README had a sample `SECRET_KEY` in its command; if you copied it as it was, remove it or replace it.
 - All file path inputs are validated server-side against `BASE_DIRECTORY` to prevent path traversal.
 - The only unauthenticated endpoint is the temp-share access route (`/api/temp-shares/access?token=...`).
-- Session cookies are `httpOnly`, `secure` (in production), and `sameSite: lax`.
+- Session cookies are `httpOnly`, `secure` when the request came over HTTPS, and `sameSite: lax`.
 
 ---
 
