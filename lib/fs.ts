@@ -1,5 +1,6 @@
 import path from 'path';
 import fs from 'fs';
+import { randomUUID } from 'crypto';
 
 export const BASE_DIR = process.env.BASE_DIRECTORY
   ? path.resolve(process.env.BASE_DIRECTORY)
@@ -128,6 +129,32 @@ export function getUniquePath(targetPath: string): string {
   let i = 1;
   while (fs.existsSync(path.join(dir, `${base} (${i})${ext}`))) i++;
   return path.join(dir, `${base} (${i})${ext}`);
+}
+
+/**
+ * Moves something to `wanted`, or "name (1)" if that's taken, and returns where it ended up. The name is picked and
+ * used in one step with nothing awaited in between, so two things arriving together can't land on the same name.
+ */
+export async function moveToFreeName(src: string, wanted: string): Promise<string> {
+  try {
+    const dest = getUniquePath(wanted);
+    fs.renameSync(src, dest);
+    return dest;
+  } catch (e) {
+    // The files folder may have other disks mounted inside it; a rename can't cross those, so copy and then remove.
+    if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e;
+  }
+  const part = path.join(path.dirname(wanted), `${randomUUID()}.part`);
+  try {
+    await copyRecursive(src, part);
+    const dest = getUniquePath(wanted);
+    fs.renameSync(part, dest);
+    fs.rmSync(src, { recursive: true, force: true });
+    return dest;
+  } catch (e) {
+    fs.rmSync(part, { recursive: true, force: true });
+    throw e;
+  }
 }
 
 /** Copies without blocking other requests. Refuses to copy a folder into itself, which would never end. */

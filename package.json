@@ -6,7 +6,8 @@
     "dev": "next dev -p 7070",
     "build": "next build",
     "start": "next start -p 7070",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./tests/register.mjs --test --test-reporter=spec \"tests/**/*.test.mjs\""
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.13.26",

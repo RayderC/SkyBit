@@ -1,10 +1,11 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { checkCsrf } from '@/lib/csrf';
 import { getSession } from '@/lib/session';
-import { resolveSafePath, getUniquePath, isSafeName } from '@/lib/fs';
+import { resolveSafePath, moveToFreeName, isSafeName } from '@/lib/fs';
 import Busboy from 'busboy';
 import fs from 'fs';
 import path from 'path';
+import { randomUUID } from 'crypto';
 import { pipeline } from 'stream/promises';
 
 export const config = { api: { bodyParser: false, responseLimit: false } };
@@ -46,13 +47,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         file.resume();
         return;
       }
-      const destPath = getUniquePath(path.join(destDir, filename));
-      const part = `${destPath}.part`;
-      // Written under a temporary name, so a dropped connection doesn't leave half a file looking finished.
+      // Written under a temporary name, so a dropped connection doesn't leave half a file looking finished. The name
+      // is random: two uploads of one name, or a .part file of the user's own, must not get in each other's way.
+      const part = path.join(destDir, `${randomUUID()}.part`);
       writes.push(
         pipeline(file, fs.createWriteStream(part, { flags: 'wx' }))
-          .then(() => fs.promises.rename(part, destPath))
-          .then(() => { uploads.push(path.basename(destPath)); })
+          .then(() => moveToFreeName(part, path.join(destDir, filename)))
+          .then((dest) => { uploads.push(path.basename(dest)); })
           .catch(async (err) => {
             errors.push(err instanceof Error ? err.message : String(err));
             await fs.promises.unlink(part).catch(() => {});

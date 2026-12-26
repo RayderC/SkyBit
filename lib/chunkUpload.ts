@@ -4,7 +4,7 @@
 // asks again from where the server says it got to, so a dropped connection costs one piece, not the file.
 import fs from 'fs';
 import path from 'path';
-import { UPLOADS_DIR, copyRecursive } from './fs';
+import { UPLOADS_DIR, moveToFreeName } from './fs';
 
 /** What the browser told us about the file when the first piece came in. Later pieces must agree. */
 export interface UploadMeta {
@@ -41,17 +41,11 @@ export function receivedBytes(id: string): number {
   try { return fs.statSync(partPath(id)).size; } catch { return 0; }
 }
 
-/** Moves the finished file to where it belongs. The note about it stays a day, then the hourly job drops it. */
-export async function finishUpload(id: string, meta: UploadMeta, dest: string) {
-  try {
-    await fs.promises.rename(partPath(id), dest);
-  } catch (e) {
-    // The files folder may have other disks mounted inside it; a rename can't cross those.
-    if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e;
-    await copyRecursive(partPath(id), dest);
-    await fs.promises.unlink(partPath(id));
-  }
-  fs.writeFileSync(metaPath(id), JSON.stringify({ ...meta, doneName: path.basename(dest) }));
+/** Moves the finished file to where it belongs, under a new name if that one is taken, and returns the name. The note about it stays a day, then the hourly job drops it. */
+export async function finishUpload(id: string, meta: UploadMeta, dest: string): Promise<string> {
+  const doneName = path.basename(await moveToFreeName(partPath(id), dest));
+  fs.writeFileSync(metaPath(id), JSON.stringify({ ...meta, doneName }));
+  return doneName;
 }
 
 export function cancelUpload(id: string) {

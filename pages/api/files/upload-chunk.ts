@@ -10,7 +10,7 @@ import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import { checkCsrf } from '@/lib/csrf';
 import { getSession } from '@/lib/session';
-import { resolveSafePath, getUniquePath, isSafeName } from '@/lib/fs';
+import { resolveSafePath, isSafeName } from '@/lib/fs';
 import {
   isUploadId, readMeta, startUpload, receivedBytes, finishUpload, cancelUpload, partPath,
 } from '@/lib/chunkUpload';
@@ -113,9 +113,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     } catch {
       return res.status(400).json({ error: 'Invalid folder' });
     }
-    const dest = getUniquePath(path.join(destDir, name));
-    await finishUpload(id, upload, dest);
-    res.json({ done: true, name: path.basename(dest), received });
+    const doneName = await finishUpload(id, upload, path.join(destDir, name));
+    res.json({ done: true, name: doneName, received });
   } catch (err) {
     console.error('[upload-chunk]', err);
     if (!res.destroyed) res.status(500).json({ error: err instanceof Error ? err.message : 'Upload failed' });

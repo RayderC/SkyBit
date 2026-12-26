@@ -1,8 +1,12 @@
 import type { Metadata, Viewport } from 'next';
+import { JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import { UploadProvider } from '@/components/UploadManager';
 import Navigation from '@/components/Navigation';
 import CircuitBackground from '@/components/CircuitBackground';
+
+// Downloaded when the app is built and served from here: the security policy blocks fonts from other sites.
+const mono = JetBrains_Mono({ subsets: ['latin'], weight: ['400', '500', '700'], variable: '--font-jetbrains', display: 'swap' });
 
 export const metadata: Metadata = {
   title: 'SkyBit',
@@ -46,7 +50,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           }}
         />
       </head>
-      <body>
+      <body className={mono.variable}>
         <CircuitBackground />
         <UploadProvider>
           <Navigation />

@@ -14,7 +14,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   try {
     if (action === 'empty') return res.json({ ok: true, removed: emptyTrash() });
     if (typeof id !== 'string') return res.status(400).json({ error: 'Pick something in the trash' });
-    if (action === 'restore') return res.json({ ok: true, path: restoreFromTrash(id) });
+    if (action === 'restore') return res.json({ ok: true, path: await restoreFromTrash(id) });
     if (action === 'delete') { deleteForever(id); return res.json({ ok: true }); }
     res.status(400).json({ error: 'Unknown action' });
   } catch (e) {
