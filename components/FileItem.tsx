@@ -206,6 +206,8 @@ export default function FileItem({
             >
               ⋮
             </button>
+            {/* Catches the tap that closes the menu, so it does not also open the file or folder underneath. */}
+            {menuOpen && <div className="file-menu-backdrop" onClick={e => { e.stopPropagation(); setMenuOpen(false); }} />}
             {menuOpen && (
               <div
                 ref={dropRef}

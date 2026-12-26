@@ -556,14 +556,14 @@ h1, h2, h3, h4 {
   background: var(--surface);
   border: 1px solid var(--border);
   cursor: pointer;
-  transition: background 0.12s, border-color 0.12s, transform 0.12s;
+  transition: background 0.12s, border-color 0.12s;
   position: relative;
   user-select: none;
 }
+/* No transform here: it would make the open ⋮ menu (position: fixed) jump away from its button. */
 .file-item:hover {
   background: var(--surface-2);
   border-color: var(--border-bright);
-  transform: translateX(2px);
 }
 .file-item.selected {
   background: var(--primary-glow);
@@ -627,6 +627,12 @@ h1, h2, h3, h4 {
   flex-shrink: 0;
 }
 .file-menu-btn:hover { color: var(--text); background: var(--surface-3); }
+
+.file-menu-backdrop { position: fixed; inset: 0; z-index: 999; cursor: default; }
+/* Fingers need a bigger target: a near miss on the ⋮ opens the folder instead. Negative margins keep the row height. */
+@media (pointer: coarse), (max-width: 640px) {
+  .file-menu-btn { min-width: 44px; min-height: 44px; margin: -10px -14px -10px -6px; font-size: 1.1rem; touch-action: manipulation; }
+}
 
 .file-item.menu-open {
   position: relative;
