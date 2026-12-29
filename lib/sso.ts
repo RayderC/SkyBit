@@ -29,7 +29,7 @@ const cookie = (value: string, origin: string, maxAge: number) =>
 const asAccount = (u: User): SsoAccount => ({ id: u.id, username: u.username, role: u.role, ext: u.amethyst ?? null, roleAt: u.roleAt ?? 0 });
 
 /** SkyBit's accounts, for the Amethyst sign-in (see accountForPass). */
-const accounts: SsoAccounts = {
+export const accounts: SsoAccounts = {
   app: "SkyBit",
   roles: ["user", "mod", "admin"],
   byExt: ext => { const u = readData().users.find(x => x.amethyst === ext); return u && asAccount(u); },

@@ -201,6 +201,9 @@ export function updateData<T>(fn: (d: DbData) => T): T {
   return out;
 }
 
+/** Puts everything back as `data`, to undo a change that failed part way. */
+export function writeBack(data: DbData): void { write(data); }
+
 /** Ends every session this person has. Returns the new version. */
 export function bumpTokenVersion(id: number): number {
   return updateData(d => {
