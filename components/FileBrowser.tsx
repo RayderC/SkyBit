@@ -34,6 +34,9 @@ export default function FileBrowser({ folder }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  // Matches in every other folder. The ones in this folder are already on screen.
+  const [elsewhere, setElsewhere] = useState<{ results: FileEntry[]; total: number; scanning: boolean } | null>(null);
+  const [searchError, setSearchError] = useState('');
 
   // View mode
   const [viewMode, setViewMode] = useState<'list' | 'gallery'>('list');
@@ -144,6 +147,33 @@ export default function FileBrowser({ folder }: Props) {
   const filtered = search
     ? files.filter(f => f.name.toLowerCase().includes(search.toLowerCase()))
     : files;
+
+  // Look in the other folders once typing pauses. `files` changes after any rename, move or delete, which searches again.
+  const query = search.trim();
+  useEffect(() => { setElsewhere(null); setSearchError(''); }, [query, folder]);
+  useEffect(() => {
+    if (query.length < 2) return;
+    const ctl = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function look() {
+      try {
+        const res = await fetch(`/api/files/search?${new URLSearchParams({ q: query, folder })}`, { cache: 'no-store', signal: ctl.signal });
+        if (res.status === 401) return router.push('/login');
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data) throw new Error(data?.error || `error ${res.status}`);
+        if (ctl.signal.aborted) return;
+        setElsewhere(data);
+        setSearchError('');
+        // The first search after a restart fills in as folders are read.
+        if (data.scanning) timer = setTimeout(look, 2000);
+      } catch (e) {
+        if (!ctl.signal.aborted) setSearchError(`Couldn't search the other folders: ${e instanceof Error ? e.message : 'no connection'}`);
+      }
+    }
+    timer = setTimeout(look, 300);
+    return () => { ctl.abort(); clearTimeout(timer); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, folder, files]);
 
   const imageFiles = filtered.filter(f => f.type === 'image');
 
@@ -329,7 +359,7 @@ export default function FileBrowser({ folder }: Props) {
           <span className="search-icon">🔍</span>
           <input data-bwignore="true" data-1p-ignore="true" data-lpignore="true" autoComplete="off"
             type="text"
-            placeholder="Search files..."
+            placeholder="Search every folder..."
             value={search}
             onChange={e => setSearch(e.target.value)}
           />
@@ -440,10 +470,10 @@ export default function FileBrowser({ folder }: Props) {
 
       {/* Empty state */}
       {filtered.length === 0 && !loading && (
-        <div style={{ textAlign: 'center', padding: '64px 0', color: 'var(--text-muted)' }}>
-          <div style={{ fontSize: '3rem', marginBottom: 16 }}>📂</div>
+        <div style={{ textAlign: 'center', padding: search ? '20px 0' : '64px 0', color: 'var(--text-muted)' }}>
+          {!search && <div style={{ fontSize: '3rem', marginBottom: 16 }}>📂</div>}
           <p style={{ fontFamily: 'var(--font-mono)' }}>
-            {search ? 'No files match your search' : 'This folder is empty'}
+            {search ? 'Nothing in this folder matches' : 'This folder is empty'}
           </p>
         </div>
       )}
@@ -485,6 +515,42 @@ export default function FileBrowser({ folder }: Props) {
           onToggleSelect={toggleSelect}
           onOpenImage={(i) => setLightboxIndex(i)}
         />
+      )}
+
+      {/* Matches in every other folder */}
+      {query.length >= 2 && (
+        <section className="search-elsewhere">
+          <h2 className="search-elsewhere-title">In other folders</h2>
+          {searchError ? <p className="flash flash-error">{searchError}</p>
+            : !elsewhere ? <p className="search-elsewhere-note">Searching…</p>
+            : (
+              <>
+                {elsewhere.scanning && <p className="search-elsewhere-note">Still reading your folders for the first time, so more may appear.</p>}
+                {elsewhere.results.length === 0 && !elsewhere.scanning && <p className="search-elsewhere-note">No other files or folders match.</p>}
+                <ul className="file-list">
+                  {elsewhere.results.map(file => (
+                    <FileItem
+                      key={file.path}
+                      file={file}
+                      where={parentOf(file.path)}
+                      folder={parentOf(file.path)}
+                      role={role}
+                      selectionMode={selectionMode}
+                      selected={selected.has(file.path)}
+                      onToggleSelect={toggleSelect}
+                      onChanged={() => loadFiles({ quiet: true })}
+                      onOpenMoveModal={(path) => setMoveTarget(path)}
+                      onOpenCopyModal={(path) => setCopyTarget(path)}
+                      onOpenShareModal={(path) => { setShareTarget(path); setShareLink(''); }}
+                    />
+                  ))}
+                </ul>
+                {elsewhere.total > elsewhere.results.length && (
+                  <p className="search-elsewhere-note">Showing {elsewhere.results.length} of {elsewhere.total.toLocaleString()}. Type more to narrow it down.</p>
+                )}
+              </>
+            )}
+        </section>
       )}
 
       {/* Selection bar */}

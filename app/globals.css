@@ -605,6 +605,22 @@ h1, h2, h3, h4 {
   text-overflow: ellipsis;
   color: var(--text);
 }
+.file-where {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: none;
+  border: none;
+  padding: 2px 0;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.file-where:hover { color: var(--accent-cyan); text-decoration: underline; }
+.search-elsewhere { margin-top: 24px; }
+.search-elsewhere-title { font-size: 0.85rem; color: var(--text-muted); margin-bottom: 10px; }
+.search-elsewhere-note { font-size: 0.82rem; color: var(--text-muted); margin: 8px 0; }
 .file-meta {
   font-size: 0.75rem;
   color: var(--text-subtle);

@@ -5,6 +5,7 @@ import { getSession } from '@/lib/session';
 import { resolveSafePath, getFileType, detectImageFolder, formatSize, ensureBaseDir, BASE_DIR, HIDDEN_ROOT_NAMES } from '@/lib/fs';
 import fs from 'fs';
 import path from 'path';
+import { keepFresh, refreshFolder } from '@/lib/search';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   // Folder contents change all the time; never let a browser or Cloudflare hand back an old copy.
@@ -54,6 +55,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const isImageFolder = detectImageFolder(files.map((f) => ({ name: f.name, isDir: f.isDir })));
 
     res.json({ files, isImageFolder, role: session.role, folder });
+
+    // Search keeps the names of everything in memory: get that going, and tell it what's in this folder now.
+    keepFresh();
+    refreshFolder(path.relative(BASE_DIR, dirPath).replace(/\\/g, '/')).catch(() => {});
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : 'Error';
     res.status(400).json({ error: msg });

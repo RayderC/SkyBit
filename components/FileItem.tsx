@@ -15,6 +15,8 @@ interface FileEntry {
 
 interface Props {
   file: FileEntry;
+  /** Search results come from all over, so they show which folder they're in. Tapping it opens that folder. */
+  where?: string;
   folder: string;
   role: string;
   selectionMode: boolean;
@@ -57,7 +59,7 @@ function FileIconSvg({ type }: { type: string }) {
 }
 
 export default function FileItem({
-  file, folder, role, selectionMode, selected, onToggleSelect, onChanged,
+  file, where, folder, role, selectionMode, selected, onToggleSelect, onChanged,
   onOpenMoveModal, onOpenCopyModal, onOpenShareModal, onOpenImage,
 }: Props) {
   const router = useRouter();
@@ -186,6 +188,12 @@ export default function FileItem({
         ) : (
           <span className="file-name">
             {file.name}{file.isDir ? '/' : ''}
+            {where !== undefined && (
+              <button type="button" className="file-where" title="Open this folder"
+                onClick={e => { e.stopPropagation(); router.push(`/${encodePath(where)}`); }}>
+                in {where || 'Home'}
+              </button>
+            )}
           </span>
         )}
 

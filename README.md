@@ -65,6 +65,7 @@ A self-hosted, web-based personal file explorer with a cyberpunk aesthetic. Uplo
 - Offline shell caching via service worker
 
 ### Interface
+- **Search every folder** — type a name and matches in the folder you're in show at once, with matches from every other folder underneath. It looks at file and folder names, not what's inside files. Names are kept in memory and read again now and then, so the first search after a restart fills in as folders are read
 - **File count status bar** — a slim bar pinned to the bottom of the screen shows how many folders and files are in the current directory; updates to show filtered results when searching
 
 ### Design
